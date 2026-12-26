@@ -29,7 +29,7 @@
   #stage{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:18px}
   #pageWrap{position:relative;box-shadow:0 4px 24px rgba(0,0,0,.5);background:#fff;line-height:0}
   #pdfCanvas{max-width:100%}
-  #overlay{position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none}
+  #overlay{position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none;z-index:2}
   #overlay.text{cursor:text}
   #overlay.draw{cursor:crosshair}
   #empty{margin:auto;text-align:center;color:#aab;line-height:1.8;padding:30px}
@@ -42,12 +42,13 @@
   <b>📄 PDF Editor</b>
   <button id="openBtn">開啟 PDF</button>
   <button id="mergeBtn">＋ 合併加入 PDF</button>
+  <button id="blankBtn">＋ 空白新頁</button>
   <input type="file" id="fileInput" accept="application/pdf" multiple hidden>
   <div class="sep"></div>
   <button data-tool="select" class="tool active">選取</button>
   <button data-tool="text" class="tool">✏️ 加文字</button>
   <button data-tool="draw" class="tool">🖊️ 繪畫</button>
-  <input type="text" id="textInput" placeholder="輸入文字後按頁面放置" size="18">
+  <input type="text" id="textInput" placeholder="①撳加文字 ②打字 ③撳頁面" size="18">
   <label>大小 <input type="range" id="fontSize" min="10" max="72" value="20"></label>
   <input type="color" id="color" value="#d40000" title="顏色">
   <label>筆粗 <input type="range" id="penWidth" min="1" max="12" value="3"></label>
@@ -67,13 +68,14 @@
   <select id="pageNumFmt">
     <option value="n">1</option><option value="np">1 / 10</option><option value="pn">- 1 -</option>
   </select>
+  <button id="jpegBtn">🖼 匯出 JPEG</button>
   <button id="saveBtn" class="primary">💾 下載 PDF</button>
   <span id="status"></span>
 </header>
 <main>
   <div id="sidebar"></div>
   <div id="stage">
-    <div id="empty">按「開啟 PDF」載入檔案<br>可加文字、繪畫、合併多個 PDF、刪頁、旋轉、加頁碼<br>所有處理喺瀏覽器本地完成，檔案唔會上傳</div>
+    <div id="empty">按「開啟 PDF」載入檔案<br>可加文字、繪畫、合併多個 PDF、加空白頁、刪頁、旋轉、加頁碼、匯出 JPEG<br>冇 PDF 都可以按「＋ 空白新頁」開始<br>所有處理喺瀏覽器本地完成，檔案唔會上傳</div>
     <div id="pageWrap" hidden>
       <canvas id="pdfCanvas"></canvas>
       <canvas id="overlay"></canvas>
@@ -125,12 +127,19 @@ async function renderSidebar(){
     const div = document.createElement('div');
     div.className = 'thumb' + (i===cur ? ' sel' : '');
     const cv = document.createElement('canvas');
-    const page = await sources[pg.src].js.getPage(pg.idx+1);
     const rot = (pg.baseRot + pg.rot) % 360;
-    const vp0 = page.getViewport({scale:1, rotation:rot});
-    const vp = page.getViewport({scale:120/vp0.width, rotation:rot});
-    cv.width = vp.width; cv.height = vp.height;
-    await page.render({canvasContext:cv.getContext('2d'), viewport:vp}).promise;
+    if(pg.blank){
+      const dw = rot%180 ? pg.h : pg.w, dh = rot%180 ? pg.w : pg.h;
+      cv.width = 120; cv.height = Math.round(120*dh/dw);
+      const c = cv.getContext('2d'); c.fillStyle='#fff'; c.fillRect(0,0,cv.width,cv.height);
+      drawAnnotations(c, cv.width, cv.height, i);
+    } else {
+      const page = await sources[pg.src].js.getPage(pg.idx+1);
+      const vp0 = page.getViewport({scale:1, rotation:rot});
+      const vp = page.getViewport({scale:120/vp0.width, rotation:rot});
+      cv.width = vp.width; cv.height = vp.height;
+      await page.render({canvasContext:cv.getContext('2d'), viewport:vp}).promise;
+    }
     div.appendChild(cv);
     const cap = document.createElement('div');
     cap.textContent = `第 ${i+1} 頁`;
@@ -144,18 +153,25 @@ let view = {w:0,h:0};
 async function renderPage(){
   if(cur < 0) return;
   const pg = pages[cur];
-  const page = await sources[pg.src].js.getPage(pg.idx+1);
   const rot = (pg.baseRot + pg.rot) % 360;
-  const vp0 = page.getViewport({scale:1, rotation:rot});
   const stageW = $('stage').clientWidth - 40;
-  const scale = Math.min(2, Math.max(.5, stageW / vp0.width));
-  const vp = page.getViewport({scale, rotation:rot});
   const cv = $('pdfCanvas');
-  cv.width = vp.width; cv.height = vp.height;
-  view = {w: vp.width, h: vp.height};
-  await page.render({canvasContext:cv.getContext('2d'), viewport:vp}).promise;
+  if(pg.blank){
+    const dw = rot%180 ? pg.h : pg.w, dh = rot%180 ? pg.w : pg.h;
+    const scale = Math.min(2, Math.max(.5, stageW / dw));
+    cv.width = Math.round(dw*scale); cv.height = Math.round(dh*scale);
+    const c = cv.getContext('2d'); c.fillStyle='#fff'; c.fillRect(0,0,cv.width,cv.height);
+  } else {
+    const page = await sources[pg.src].js.getPage(pg.idx+1);
+    const vp0 = page.getViewport({scale:1, rotation:rot});
+    const scale = Math.min(2, Math.max(.5, stageW / vp0.width));
+    const vp = page.getViewport({scale, rotation:rot});
+    cv.width = vp.width; cv.height = vp.height;
+    await page.render({canvasContext:cv.getContext('2d'), viewport:vp}).promise;
+  }
+  view = {w: cv.width, h: cv.height};
   const ov = $('overlay');
-  ov.width = vp.width; ov.height = vp.height;
+  ov.width = cv.width; ov.height = cv.height;
   drawOverlay();
 }
 
@@ -169,11 +185,9 @@ function pageNumPos(){
           align: p[1]==='l'?'left' : p[1]==='r'?'right' : 'center'};
 }
 
-function drawOverlay(tempStroke){
-  const ov = $('overlay'), ctx = ov.getContext('2d');
-  ctx.clearRect(0,0,ov.width,ov.height);
-  if(cur < 0) return;
-  const pg = pages[cur];
+function drawAnnotations(ctx, W, H, pageIndex, tempStroke){
+  const ov = {width:W, height:H};
+  const pg = pages[pageIndex];
   for(const s of pg.strokes.concat(tempStroke?[tempStroke]:[])){
     ctx.strokeStyle = s.color; ctx.lineWidth = s.width * ov.width / 800;
     ctx.lineCap = ctx.lineJoin = 'round';
@@ -193,9 +207,16 @@ function drawOverlay(tempStroke){
     ctx.fillStyle = '#333';
     ctx.font = `${Math.max(12, ov.width/55)}px sans-serif`;
     ctx.textAlign = pos.align; ctx.textBaseline = 'middle';
-    ctx.fillText(pageNumText(cur), pos.x*ov.width, pos.y*ov.height);
+    ctx.fillText(pageNumText(pageIndex), pos.x*ov.width, pos.y*ov.height);
     ctx.textAlign = 'left';
   }
+}
+
+function drawOverlay(tempStroke){
+  const ov = $('overlay'), ctx = ov.getContext('2d');
+  ctx.clearRect(0,0,ov.width,ov.height);
+  if(cur < 0) return;
+  drawAnnotations(ctx, ov.width, ov.height, cur, tempStroke);
 }
 
 // display-normalised (x right, y down) -> unrotated page-normalised (u right, v down)
@@ -218,8 +239,9 @@ async function save(){
   const font = await out.embedFont(StandardFonts.Helvetica);
   for(let i=0;i<pages.length;i++){
     const pg = pages[i];
-    const [copied] = await out.copyPages(sources[pg.src].lib, [pg.idx]);
-    out.addPage(copied);
+    let copied;
+    if(pg.blank){ copied = out.addPage([pg.w, pg.h]); }
+    else { [copied] = await out.copyPages(sources[pg.src].lib, [pg.idx]); out.addPage(copied); }
     const rot = ((pg.baseRot + pg.rot) % 360 + 360) % 360;
     copied.setRotation(degrees(rot));
     const W = copied.getWidth(), H = copied.getHeight();
@@ -279,6 +301,8 @@ document.querySelectorAll('.tool').forEach(b => b.onclick = () => {
   tool = b.dataset.tool;
   document.querySelectorAll('.tool').forEach(x=>x.classList.toggle('active', x===b));
   $('overlay').className = tool;
+  if(tool==='text'){ status('打好文字，然後撳頁面任何位置放置'); }
+  if(tool==='draw'){ status('喺頁面上面拖動繪畫'); }
 });
 $('openBtn').onclick = () => { fileMode='open'; $('fileInput').click(); };
 $('mergeBtn').onclick = () => { fileMode='merge'; $('fileInput').click(); };
@@ -287,6 +311,40 @@ $('fileInput').onchange = async e => {
     await loadFiles([...e.target.files], fileMode==='merge' && pages.length>0);
   e.target.value = '';
 };
+$('blankBtn').onclick = async () => {
+  const base = cur>=0 ? pages[cur] : null;
+  const pg = {blank:true, src:-1, idx:-1, rot:0, baseRot:0,
+    w: base ? base.w : 595, h: base ? base.h : 842, texts:[], strokes:[]};
+  pages.splice(cur+1, 0, pg);
+  cur = cur+1;
+  await refresh(); status(`已加空白頁，共 ${pages.length} 頁`);
+};
+async function exportJpeg(){
+  if(cur<0){ alert('請先開啟 PDF 或加空白頁'); return; }
+  status('產生 JPEG 中…');
+  const pg = pages[cur];
+  const rot = ((pg.baseRot + pg.rot) % 360 + 360) % 360;
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d');
+  if(pg.blank){
+    const dw = rot%180 ? pg.h : pg.w, dh = rot%180 ? pg.w : pg.h;
+    c.width = Math.round(dw*3); c.height = Math.round(dh*3);
+    ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height);
+  } else {
+    const page = await sources[pg.src].js.getPage(pg.idx+1);
+    const vp = page.getViewport({scale:3, rotation:rot});
+    c.width = vp.width; c.height = vp.height;
+    ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height);
+    await page.render({canvasContext:ctx, viewport:vp}).promise;
+  }
+  drawAnnotations(ctx, c.width, c.height, cur);
+  const a = document.createElement('a');
+  a.href = c.toDataURL('image/jpeg', 0.92);
+  a.download = `page-${cur+1}.jpg`;
+  a.click();
+  status(`已匯出 page-${cur+1}.jpg`);
+}
+$('jpegBtn').onclick = () => exportJpeg().catch(err=>{console.error(err);alert('匯出失敗：'+err.message);});
 $('saveBtn').onclick = () => save().catch(err => { console.error(err); alert('儲存失敗：'+err.message); });
 $('rotR').onclick = async () => { if(cur>=0){ pages[cur].rot=(pages[cur].rot+90)%360; await refresh(); } };
 $('rotL').onclick = async () => { if(cur>=0){ pages[cur].rot=(pages[cur].rot+270)%360; await refresh(); } };
@@ -323,16 +381,31 @@ $('overlay').addEventListener('pointerdown', e => {
   if(cur<0) return;
   const p = posOf(e);
   if(tool==='text'){
-    const text = $('textInput').value.trim();
-    if(!text){ $('textInput').focus(); status('先輸入文字，再按頁面放置'); return; }
+    let text = $('textInput').value.trim();
+    if(!text){
+      text = (prompt('輸入要加嘅文字：') || '').trim();
+      if(!text) return;
+      $('textInput').value = text;
+    }
     pages[cur].texts.push({x:p.x, y:p.y, text,
       size:+$('fontSize').value, color:$('color').value, t:Date.now()});
     drawOverlay();
+    status('已加文字，可以再撳其他位置加多個');
   } else if(tool==='draw'){
     drawing = {points:[p], color:$('color').value,
                width:+$('penWidth').value, t:Date.now()};
     $('overlay').setPointerCapture(e.pointerId);
   }
+});
+$('overlay').addEventListener('dblclick', e => {
+  if(cur<0) return;
+  const text = (prompt('輸入要加嘅文字：', $('textInput').value.trim()) || '').trim();
+  if(!text) return;
+  $('textInput').value = text;
+  const p = posOf(e);
+  pages[cur].texts.push({x:p.x, y:p.y, text,
+    size:+$('fontSize').value, color:$('color').value, t:Date.now()});
+  drawOverlay();
 });
 $('overlay').addEventListener('pointermove', e => {
   if(!drawing) return;
