@@ -32,6 +32,7 @@
   #overlay{position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none;z-index:2}
   #overlay.text{cursor:text}
   #overlay.draw{cursor:crosshair}
+  #overlay.eraser{cursor:cell}
   #empty{margin:auto;text-align:center;color:#aab;line-height:1.8;padding:30px}
   #status{font-size:13px;color:#9fb4d8;margin-left:auto}
   @media(max-width:700px){#sidebar{width:96px}}
@@ -48,6 +49,7 @@
   <button data-tool="select" class="tool active">選取</button>
   <button data-tool="text" class="tool">✏️ 加文字</button>
   <button data-tool="draw" class="tool">🖊️ 繪畫</button>
+  <button data-tool="eraser" class="tool">🧽 擦膠</button>
   <input type="text" id="textInput" placeholder="①撳加文字 ②打字 ③撳頁面" size="18">
   <label>大小 <input type="range" id="fontSize" min="10" max="72" value="20"></label>
   <input type="color" id="color" value="#d40000" title="顏色">
@@ -303,6 +305,7 @@ document.querySelectorAll('.tool').forEach(b => b.onclick = () => {
   $('overlay').className = tool;
   if(tool==='text'){ status('打好文字，然後撳頁面任何位置放置'); }
   if(tool==='draw'){ status('喺頁面上面拖動繪畫'); }
+  if(tool==='eraser'){ status('撳或拖過文字／筆劃嚟擦走佢（筆粗即擦膠大細）'); }
 });
 $('openBtn').onclick = () => { fileMode='open'; $('fileInput').click(); };
 $('mergeBtn').onclick = () => { fileMode='merge'; $('fileInput').click(); };
@@ -372,7 +375,26 @@ $('undo').onclick = () => {
 ['pageNums','pageNumPos','pageNumFmt'].forEach(id => $(id).onchange = drawOverlay);
 window.onresize = () => { if(pages.length) renderPage(); };
 
-let drawing = null;
+let drawing = null, erasing = false;
+function eraseAt(p){
+  if(cur<0) return;
+  const pg = pages[cur];
+  const r = $('overlay').getBoundingClientRect();
+  const aspect = r.width / r.height;
+  const radius = 0.012 + (+$('penWidth').value) * 0.006;
+  const dist = q => Math.hypot((q.x-p.x)*aspect, q.y-p.y);
+  const beforeS = pg.strokes.length, beforeT = pg.texts.length;
+  pg.strokes = pg.strokes.filter(st => !st.points.some(pt => dist(pt) < radius));
+  pg.texts = pg.texts.filter(t => {
+    const w = t.text.length * t.size * 0.62 / 800;
+    const h = t.size * 1.3 / 800 * aspect;
+    return !(p.x > t.x-radius && p.x < t.x+w+radius && p.y > t.y-radius && p.y < t.y+h+radius);
+  });
+  if(pg.strokes.length!==beforeS || pg.texts.length!==beforeT){
+    drawOverlay();
+    status('已擦走');
+  }
+}
 function posOf(e){
   const r = $('overlay').getBoundingClientRect();
   return {x:(e.clientX-r.left)/r.width, y:(e.clientY-r.top)/r.height};
@@ -395,6 +417,10 @@ $('overlay').addEventListener('pointerdown', e => {
     drawing = {points:[p], color:$('color').value,
                width:+$('penWidth').value, t:Date.now()};
     $('overlay').setPointerCapture(e.pointerId);
+  } else if(tool==='eraser'){
+    erasing = true;
+    $('overlay').setPointerCapture(e.pointerId);
+    eraseAt(p);
   }
 });
 $('overlay').addEventListener('dblclick', e => {
@@ -408,11 +434,13 @@ $('overlay').addEventListener('dblclick', e => {
   drawOverlay();
 });
 $('overlay').addEventListener('pointermove', e => {
+  if(erasing){ eraseAt(posOf(e)); return; }
   if(!drawing) return;
   drawing.points.push(posOf(e));
   drawOverlay(drawing);
 });
 $('overlay').addEventListener('pointerup', () => {
+  erasing = false;
   if(!drawing) return;
   if(drawing.points.length>1) pages[cur].strokes.push(drawing);
   drawing = null;
